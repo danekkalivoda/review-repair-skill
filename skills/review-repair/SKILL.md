@@ -1,7 +1,7 @@
 ---
 name: review-repair
 description: Nezávislé review hotových Git změn v čerstvém kontextu a následné opravy potvrzených chyb přes subagenty. Hlavní agent jen řídí a ověřuje. Použij na /review-repair, "review and repair", "zrevíduj a oprav", nebo když má dokončenou práci zkontrolovat více nezávislých kontrolorů a chyby rovnou opravit. Ne pro audit celé aplikace.
-argument-hint: "[scope] [reviewers=N] [fix=ask|yes|no] [rounds=N]"
+argument-hint: "[scope] [reviewers=mix|N] [fix=ask|yes|no] [rounds=N]"
 ---
 
 # Review & Repair
@@ -22,7 +22,7 @@ zbytek doplň:
 | Parametr | Výchozí | Význam |
 | --- | --- | --- |
 | `scope` | `uncommitted` | `uncommitted`, `unstaged`, `staged`, commity, range `A..B`, `since <ref>`, časový výběr |
-| `reviewers` | `3` | Počet nezávislých kontrolorů |
+| `reviewers` | `mix` | Výchozí mix (viz krok 2) nebo vlastní počet `N` nezávislých kontrolorů |
 | `reviewer_model` | nejsilnější | Viz níže; uživatel může jmenovat jiný |
 | `fix` | `ask` | `ask` = po review se zeptej; `yes` = oprav bez ptaní; `no` = jen report |
 | `rounds` | `3` | Nejvýš tolik vln oprav, každá končí kontrolou |
@@ -54,17 +54,24 @@ a otisk (`git hash-object`) každého souboru ve scope. Podle baseline později 
 původní práci od oprav a poznáš cizí souběžné změny (**drift**). Všichni kontroloři čtou
 stejný stav. Zpráva postavená na jiném stavu se neslučuje; dotčené review zopakuj.
 
-Spusť všechny kontrolory **v jedné zprávě** (běží paralelně), `subagent_type: "rr-reviewer"`
-(nemá nástroje pro zápis), `model` = reviewer_model. Když typ `rr-reviewer` není k dispozici,
-použij `general-purpose` a na začátek zadání dej celý text z [agents/rr-reviewer.md](agents/rr-reviewer.md)
-bez hlavičky. Každý čte celý scope a relevantní okolní
-kód. Liší se jen důrazem:
+Pokud existuje `~/.config/review-repair/local.md`, přečti ho a přidej kontrolory a pravidla,
+která definuje; jinak použij výchozí mix: nejsilnější Claude `rr-reviewer` kontrolory,
+vestavěný `/code-review` a `conformance-review` (pokud je nainstalovaný). Pro externí
+read-only kontrolory použij šablonu [references/review-spec.md](references/review-spec.md).
+
+Spusť všechny kontrolory **paralelně a navzájem slepě** (nevidí závěry ostatních).
+Pro Claude subagenty použij `subagent_type: "rr-reviewer"` (nemá nástroje pro zápis),
+`model` = `reviewer_model`. Když typ `rr-reviewer` není k dispozici, použij
+`general-purpose` a na začátek zadání dej celý text z [agents/rr-reviewer.md](agents/rr-reviewer.md)
+bez hlavičky. Pokud některý kontrolor z `local.md` není dostupný, nahraď ho `rr-reviewer`
+subagentem a uveď to v závěrečné zprávě. Každý čte celý scope a relevantní okolní
+kód; u více `rr-reviewer` kontrolorů rozděl důrazy:
 
 1. Funkční správnost, stavové přechody, hraniční případy.
 2. Kontrakty, integrace, oprávnění, konzistence dat.
 3. Regrese, soulad se zadáním a konvencemi repa, mezery v testech.
 
-Při jiném počtu důrazy sluč nebo rozděl. Kontroloři nevidí závěry ostatních.
+Při jiném počtu důrazy sluč nebo rozděl.
 
 Zadání kontrolora obsahuje: cestu k repu a jeho instrukce, baseline (HEAD, přesné příkazy
 pro diff), scope a výjimky, co měla práce udělat (zadání uživatele, známá rozhodnutí z této
@@ -81,7 +88,9 @@ se stejným nastavením, nebo v závěru přiznej neúplné pokrytí.
 
 ## 3. Ověř nálezy
 
-- Sluč duplicity podle příčiny. Dej nálezům stabilní ID (`R1`, `R2`, ...).
+- Sluč duplicity podle příčiny. Dej nálezům stabilní ID (`R1`, `R2`, ... pro chyby; nálezy
+  z `conformance-review` zařaď do vlastní skupiny **Standardy a zadání** (`standards` / `spec`)
+  s ID `C1`, `C2`, ... a ověř je stejným postupem).
 - Každý nález ověř sám čtením kódu a souvisejících kontraktů. Shoda kontrolorů není důkaz.
 - Stav: `confirmed`, `refuted`, `unclear`, `needs-decision`.
 - Závažný `unclear` (P0/P1) nech cíleně prověřit čerstvým `rr-reviewer` s reviewer_model.
@@ -91,7 +100,8 @@ se stejným nastavením, nebo v závěru přiznej neúplné pokrytí.
 
 ## 4. Ukaž výsledek review a zeptej se na opravy
 
-Ukaž uživateli tabulku nálezů: ID, závažnost, soubor:řádek, jedna věta o chybě, stav.
+Ukaž uživateli tabulku nálezů (chyby + odděleně **Standardy a zadání**): ID, závažnost/osa,
+soubor:řádek, jedna věta o chybě, stav.
 
 - Žádný `confirmed`: skonči závěrečnou zprávou (krok 7).
 - `fix=no`: skonči závěrečnou zprávou.
@@ -149,8 +159,8 @@ opravené a přijaté finálním kontrolorem, relevantní kontroly prošly a nes
 zůstala netknutá. Limit kol nikdy nevydávej za hotovo.
 
 Zpráva uvede:
-- scope a skutečně použité modely a počty agentů,
-- opravené nálezy, neopravené (a proč), zamítnuté,
+- scope, skutečně použité modely, počty agentů a případný fallback,
+- opravené nálezy, neopravené (a proč), zamítnuté (odděleně chyby a `conformance-review`),
 - spuštěné kontroly a jejich výsledky, co ověřit nešlo,
 - u staged scope: index dál obsahuje původní stav, opravy je třeba nastagovat.
 
